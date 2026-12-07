@@ -1,93 +1,94 @@
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local Camera = workspace.CurrentCamera
-local LocalPlayer = Players.LocalPlayer
-
--- Tải thư viện Rayfield
+-- Tải thư viện Rayfield UI
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 
 local Window = Rayfield:CreateWindow({
-	Name = "FOV & Aim Hub",
-	LoadingTitle = "Đang khởi tạo...",
-	LoadingSubtitle = "Rayfield UI",
+	Name = "Final Fire Max | FOV & Aim",
+	LoadingTitle = "Đang tải Rayfield...",
+	LoadingSubtitle = "FOV & Target Selector",
 	ConfigurationSaving = {
-		Enabled = false
-	}
+		Enabled = true,
+		FolderName = "FinalFireMaxConfig",
+		FileName = "AimSettings"
+	},
+	KeySystem = false
 })
 
--- Cấu hình trạng thái
-local Config = {
-	AimEnabled = false,
+-- Dịch vụ & biến cấu hình
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+
+local LocalPlayer = Players.LocalPlayer
+
+local AimConfig = {
+	Enabled = false,
 	ShowFOV = true,
-	FOVRadius = 150,
-	Smoothness = 0.2, -- 0.05 (mượt) -> 1 (nhanh/gắt)
-	TargetPart = "Head", -- "Head" hoặc "Body"
+	FOVRadius = 120,
+	TargetPart = "Head", -- "Head", "HumanoidRootPart", "UpperTorso"
 	TeamCheck = true,
-	WallCheck = false
+	Smoothness = 0.25, -- 0.05 (mượt/chậm) -> 1 (khóa nhanh)
+	AimKey = Enum.UserInputType.MouseButton2 -- Chuột phải
 }
 
--- Tạo vòng tròn FOV trên màn hình
-local FOVCircle = Drawing.new("Circle")
-FOVCircle.Thickness = 1.5
-FOVCircle.NumSides = 64
-FOVCircle.Radius = Config.FOVRadius
-FOVCircle.Filled = false
-FOVCircle.Visible = Config.ShowFOV
-FOVCircle.Color = Color3.fromRGB(0, 255, 170)
+local isHoldingAim = false
 
--- Hàm lấy bộ phận mục tiêu theo lựa chọn
+-- Tạo vòng tròn FOV bằng Drawing API
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Visible = AimConfig.ShowFOV
+FOVCircle.Radius = AimConfig.FOVRadius
+FOVCircle.Thickness = 1.5
+FOVCircle.Filled = false
+FOVCircle.NumSides = 64
+FOVCircle.Color = Color3.fromRGB(0, 200, 255)
+FOVCircle.Transparency = 0.85
+
+-- Hàm lấy part mục tiêu theo lựa chọn
 local function getTargetPart(character)
 	if not character then return nil end
 
-	if Config.TargetPart == "Head" then
+	if AimConfig.TargetPart == "Head" then
 		return character:FindFirstChild("Head")
-	elseif Config.TargetPart == "Body" then
+	elseif AimConfig.TargetPart == "UpperTorso" then
+		return character:FindFirstChild("UpperTorso")
+			or character:FindFirstChild("Torso")
+			or character:FindFirstChild("HumanoidRootPart")
+	else
 		return character:FindFirstChild("HumanoidRootPart")
-			or character:FindFirstChild("UpperTorso")
 			or character:FindFirstChild("Torso")
 	end
-
-	return character:FindFirstChild("Head")
 end
 
--- Hàm kiểm tra vật cản (đơn giản bằng Raycast)
-local function isVisible(part)
-	if not Config.WallCheck then return true end
-
-	local origin = Camera.CFrame.Position
-	local direction = part.Position - origin
-
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { LocalPlayer.Character, part.Parent }
-
-	local result = workspace:Raycast(origin, direction, params)
-	return result == nil
+-- Hàm kiểm tra đồng đội (nếu game dùng Team)
+local function isEnemy(player)
+	if player == LocalPlayer then return false end
+	if AimConfig.TeamCheck and LocalPlayer.Team and player.Team then
+		if player.Team == LocalPlayer.Team then
+			return false
+		end
+	end
+	return true
 end
 
--- Tìm mục tiêu gần tâm màn hình nhất nằm trong FOV
-local function getClosestTarget()
-	local mousePos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+-- Tìm mục tiêu gần tâm màn hình nhất trong vùng FOV
+local function getClosestTargetInFOV()
+	local centerScreen = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
 	local closestPart = nil
-	local shortestDistance = Config.FOVRadius
+	local shortestDistance = AimConfig.FOVRadius
 
 	for _, player in ipairs(Players:GetPlayers()) do
-		if player ~= LocalPlayer then
-			if Config.TeamCheck and LocalPlayer.Team and player.Team == LocalPlayer.Team then
-				continue
-			end
-
-			local character = player.Character
-			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-			if character and humanoid and humanoid.Health > 0 then
-				local targetPart = getTargetPart(character)
-				if targetPart and isVisible(targetPart) then
-					local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
-					if onScreen then
-						local dist = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+		if isEnemy(player) and player.Character then
+			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+			if humanoid and humanoid.Health > 0 then
+				local part = getTargetPart(player.Character)
+				if part then
+					local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+					if onScreen and screenPos.Z > 0 then
+						local pos2D = Vector2.new(screenPos.X, screenPos.Y)
+						local dist = (pos2D - centerScreen).Magnitude
 						if dist <= shortestDistance then
 							shortestDistance = dist
-							closestPart = targetPart
+							closestPart = part
 						end
 					end
 				end
@@ -98,26 +99,81 @@ local function getClosestTarget()
 	return closestPart
 end
 
--- Tab Aim & FOV
-local MainTab = Window:CreateTab("Aim & FOV", 4483362458)
+-- Theo dõi phím nhắm (chuột phải)
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.UserInputType == AimConfig.AimKey then
+		isHoldingAim = true
+	end
+end)
 
-MainTab:CreateSection("Cài đặt Aim")
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == AimConfig.AimKey then
+		isHoldingAim = false
+	end
+end)
+
+-- Vòng lặp cập nhật FOV & Aim
+RunService.RenderStepped:Connect(function()
+	Camera = workspace.CurrentCamera
+	local centerScreen = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+	FOVCircle.Visible = AimConfig.ShowFOV and AimConfig.Enabled
+	FOVCircle.Radius = AimConfig.FOVRadius
+	FOVCircle.Position = centerScreen
+
+	if AimConfig.Enabled and isHoldingAim then
+		local targetPart = getClosestTargetInFOV()
+		if targetPart then
+			local currentCFrame = Camera.CFrame
+			local targetCFrame = CFrame.new(currentCFrame.Position, targetPart.Position)
+			Camera.CFrame = currentCFrame:Lerp(targetCFrame, math.clamp(AimConfig.Smoothness, 0.05, 1))
+		end
+	end
+end)
+
+-- Giao diện điều khiển trên Rayfield
+local MainTab = Window:CreateTab("Aim & FOV", 4483362458)
 
 MainTab:CreateToggle({
 	Name = "Bật Aim",
 	CurrentValue = false,
 	Callback = function(Value)
-		Config.AimEnabled = Value
+		AimConfig.Enabled = Value
 	end
 })
 
 MainTab:CreateDropdown({
-	Name = "Chọn vùng Aim",
-	Options = { "Head", "Body" },
+	Name = "Chọn vị trí Aim",
+	Options = { "Head", "Body (HumanoidRootPart)", "UpperTorso" },
 	CurrentOption = { "Head" },
 	MultipleOptions = false,
-	Callback = function(Options)
-		Config.TargetPart = Options[1]
+	Callback = function(Option)
+		local selected = type(Option) == "table" and Option[1] or Option
+		if selected == "Body (HumanoidRootPart)" then
+			AimConfig.TargetPart = "HumanoidRootPart"
+		else
+			AimConfig.TargetPart = selected
+		end
+	end
+})
+
+MainTab:CreateToggle({
+	Name = "Hiển thị vòng FOV",
+	CurrentValue = true,
+	Callback = function(Value)
+		AimConfig.ShowFOV = Value
+	end
+})
+
+MainTab:CreateSlider({
+	Name = "Kích thước FOV",
+	Range = { 30, 500 },
+	Increment = 5,
+	Suffix = "px",
+	CurrentValue = 120,
+	Callback = function(Value)
+		AimConfig.FOVRadius = Value
 	end
 })
 
@@ -126,71 +182,16 @@ MainTab:CreateSlider({
 	Range = { 5, 100 },
 	Increment = 5,
 	Suffix = "%",
-	CurrentValue = 20,
+	CurrentValue = 25,
 	Callback = function(Value)
-		Config.Smoothness = Value / 100
+		AimConfig.Smoothness = Value / 100
 	end
 })
 
 MainTab:CreateToggle({
-	Name = "Bỏ qua đồng đội (Team Check)",
+	Name = "Kiểm tra đồng đội (Team Check)",
 	CurrentValue = true,
 	Callback = function(Value)
-		Config.TeamCheck = Value
+		AimConfig.TeamCheck = Value
 	end
 })
-
-MainTab:CreateToggle({
-	Name = "Kiểm tra vật cản (Wall Check)",
-	CurrentValue = false,
-	Callback = function(Value)
-		Config.WallCheck = Value
-	end
-})
-
-MainTab:CreateSection("Cài đặt FOV")
-
-MainTab:CreateToggle({
-	Name = "Hiển thị vòng FOV",
-	CurrentValue = true,
-	Callback = function(Value)
-		Config.ShowFOV = Value
-		FOVCircle.Visible = Value
-	end
-})
-
-MainTab:CreateSlider({
-	Name = "Bán kính FOV",
-	Range = { 30, 500 },
-	Increment = 10,
-	Suffix = " px",
-	CurrentValue = 150,
-	Callback = function(Value)
-		Config.FOVRadius = Value
-		FOVCircle.Radius = Value
-	end
-})
-
--- Vòng lặp cập nhật FOV và Aim
-RunService.RenderStepped:Connect(function()
-	local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-	FOVCircle.Position = center
-	FOVCircle.Radius = Config.FOVRadius
-	FOVCircle.Visible = Config.ShowFOV
-
-	if Config.AimEnabled then
-		local targetPart = getClosestTarget()
-		if targetPart then
-			local currentCFrame = Camera.CFrame
-			local targetCFrame = CFrame.new(currentCFrame.Position, targetPart.Position)
-			Camera.CFrame = currentCFrame:Lerp(targetCFrame, math.clamp(Config.Smoothness, 0.01, 1))
-		end
-	end
-end)
-
--- Dọn dẹp khi đóng/hủy giao diện
-LocalPlayer.AncestryChanged:Connect(function(_, parent)
-	if not parent and FOVCircle then
-		FOVCircle:Remove()
-	end
-end)
